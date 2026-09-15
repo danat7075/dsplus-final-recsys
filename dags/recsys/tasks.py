@@ -1,0 +1,223 @@
+"""Airflow-callable этапы batch-инференса рекомендательной системы."""
+
+import logging
+from .candidate_generators import merge_candidates
+from .models import (
+    PopularRecommender,
+    ALSRecommender,
+    AlbumArtistRecommender,
+    InteractionItemKNNRecommender
+)
+from .config import Settings
+from .features import build_ranker_table
+from .io_utils import read_table, write_table, load_json, load_pickle
+from .preprocessing import create_spark_session, run_preprocessing
+from .ranking import rerank
+
+logger = logging.getLogger(__name__)
+SETTINGS = Settings()
+
+
+def preprocess_data(settings: Settings = SETTINGS):
+    """Готовит историю взаимодействий для генерации кандидатов"""
+    spark = create_spark_session(
+        # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    )
+    logger.info("Spark session created")
+
+    try:
+        return run_preprocessing(
+            spark=spark,
+            listens_uri=(
+                f"s3a://{settings.s3_bucket}/"
+                f"{settings.listens_path}"
+            ),
+            item_features_uri=(
+                f"s3a://{settings.s3_bucket}/"
+                f"{settings.item_features_path}"
+            ),
+            train_uri=(
+                f"s3a://{settings.s3_bucket}/"
+                f"{settings.train_path}"
+            ),
+            history_start_days_ago=(
+                settings.history_start_days_ago
+            ),
+            history_end_days_ago=(
+                settings.history_end_days_ago
+            ),
+            min_item_interactions=(
+                settings.min_item_interactions
+            ),
+        )
+    finally:
+        if spark is not None:
+            try:
+                spark.stop()
+            except Exception:
+                logger.exception(
+                    "Spark JVM already stopped; ignoring stop error"
+                )
+
+def generate_candidates(settings: Settings = SETTINGS):
+    """Обучает генераторы, объединяет их рекомендации и пишет кандидатов в S3."""
+    spark = None
+
+    try:
+        spark = create_spark_session(
+            # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+        )
+        logger.info("Spark session created")
+        
+
+        train_uri = (
+            f"s3a://{settings.s3_bucket}/"
+            f"{settings.train_path}"
+        )
+
+        logger.info("Reading train through Spark: %s", train_uri)
+        train = # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+        logger.info("Train rows: %d", train.count())
+        logger.info(
+            "Train partitions: %d",
+            train.rdd.getNumPartitions(),
+        )
+
+        train = train.toPandas()
+
+        logger.info(
+            "Loaded train rows=%d",
+            len(train)
+        )
+
+        users = train["uid"].dropna().unique()
+
+        item_cols = [
+            column
+            for column in ["item_id", "album_id", "artist_id"]
+            if column in train.columns
+        ]
+
+        items = (
+            train[item_cols]
+            .drop_duplicates("item_id")
+        )
+
+        models = {
+            'popular': PopularRecommender().fit(train),
+            'als': ALSRecommender(
+                factors=64,
+                random_state=settings.random_state,
+                iterations=3
+            ).fit(train),
+            'album_artist': AlbumArtistRecommender(
+                max_history_items=50,
+            ).fit(train, items),
+            'interactions_item_knn': InteractionItemKNNRecommender(
+                batch_size=64,
+            ).fit(train),
+        }
+
+        all_recs = []
+        for model_name, model in models.items():
+            # Для каждой модели соберите рекомендации
+            recs = # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+
+            # Добавьте поле source (аналогично логие из урока 4)
+            recs['source'] = # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+            all_recs.append(recs)
+
+        candidates = merge_candidates(all_recs)
+
+        return write_table(
+            candidates,
+            settings.s3_bucket,
+            str(settings.candidates_path),
+        )
+
+    finally:
+        if spark is not None:
+            try:
+                spark.stop()
+            except Exception as exc:
+                logger.warning(
+                    "Could not stop Spark cleanly: %s",
+                    exc,
+                )
+
+
+def build_ranker_features(settings: Settings = SETTINGS):
+    """Строит таблицу признаков ранжировщика и сохраняет её в S3."""
+    candidates = read_table(
+        settings.s3_bucket,
+        str(settings.candidates_path),
+    )
+
+    train = read_table(
+        settings.s3_bucket,
+        str(settings.train_path),
+    )
+
+    likes = read_table(
+        settings.s3_bucket,
+        str(settings.likes_path),
+    )
+
+    table = build_ranker_table(
+        candidates=candidates,
+        train=train,
+        likes=likes,
+        popularity_window_days=settings.popularity_window_days,
+    )
+
+    logger.info(
+        "Ranker table built: rows=%d, columns=%d, memory=%.2f MB",
+        len(table),
+        len(table.columns),
+        table.memory_usage(deep=True).sum() / 1024**2,
+    )
+
+    return write_table(
+        table,
+        settings.s3_bucket,
+        str(settings.ranker_table_path),
+    )
+
+
+def rerank_candidates(settings: Settings = SETTINGS):
+    """Загружает модель, ранжирует кандидатов и публикует рекомендации."""
+    table = read_table(
+        settings.s3_bucket,
+        str(settings.ranker_table_path),
+    )
+
+    model = load_pickle(
+        settings.s3_bucket,
+        str(settings.model_path),
+    )
+
+    features = load_json(
+        settings.s3_bucket,
+        str(settings.model_features_path),
+    )
+
+    embedding = (
+        settings.embedding_col
+        if settings.use_embeddings
+        else None
+    )
+
+    recs = rerank(
+        model,
+        table,
+        features,
+        settings.top_k_final,
+        settings.model_type,
+        embedding,
+    )
+
+    return write_table(
+        recs,
+        settings.s3_bucket,
+        str(settings.published_recs_path),
+    )
