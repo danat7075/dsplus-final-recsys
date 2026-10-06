@@ -1,4 +1,4 @@
-"""Централизованная конфигурация batch-инференса через Airflow Variables."""
+"""Централизованная конфигурация batch-инференса через Airflow Variables"""
 
 from dataclasses import dataclass
 
@@ -7,7 +7,7 @@ from airflow.models import Variable
 
 @dataclass(frozen=True)
 class Settings:
-    """Неизменяемые настройки путей, окон данных и параметров моделей."""
+    """Неизменяемые настройки путей, окон данных и параметров моделей"""
 
     s3_bucket: str = Variable.get("s3_bucket_name", default_var="your-bucket-name")
     s3_access_key: str | None = Variable.get("s3_access_key", default_var=None)
@@ -52,15 +52,15 @@ class Settings:
 
     @property
     def train_path(self) -> str:
-        """Префикс обучающей части взаимодействий."""
+        """Префикс обучающей части взаимодействий"""
         return f"{self.work_dir}/candgen_train"
 
     @property
     def candidates_path(self) -> str:
-        """Путь объединённого пула кандидатов."""
+        """Путь объединённого пула кандидатов"""
         return f"{self.work_dir}/all_candidates.parquet"
 
     @property
     def ranker_table_path(self) -> str:
-        """Путь таблицы признаков ранжировщика."""
+        """Путь таблицы признаков ранжировщика"""
         return f"{self.work_dir}/ranker_features.parquet"

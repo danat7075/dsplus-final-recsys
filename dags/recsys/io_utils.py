@@ -1,4 +1,4 @@
-"""Чтение и запись parquet/JSON/pickle артефактов в S3."""
+"""Чтение и запись parquet/JSON/pickle артефактов в S3"""
 
 import io
 import json
@@ -47,7 +47,7 @@ def read_table(bucket: str, key: str) -> pd.DataFrame:
     key = str(key).strip("/")
     s3 = get_s3_client()
 
-    # Сначала проверяем одиночный объект.
+    # Сначала проверяем одиночный объект
     try:
         response = s3.get_object(
             Bucket=bucket,
@@ -77,7 +77,7 @@ def read_table(bucket: str, key: str) -> pd.DataFrame:
         if error_code not in {"404", "NoSuchKey", "NotFound"}:
             raise
 
-    # Если одиночного объекта нет, считаем key префиксом Spark dataset.
+    # Если одиночного объекта нет, считаем key префиксом Spark dataset
     prefix = f"{key}/"
 
     paginator = s3.get_paginator("list_objects_v2")

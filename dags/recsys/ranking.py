@@ -1,4 +1,4 @@
-"""Применение обученной модели ранжирования к пулу кандидатов."""
+"""Применение обученной модели ранжирования к пулу кандидатов"""
 
 import pandas as pd
 from catboost import Pool
@@ -12,9 +12,9 @@ def rerank(
     model_type: str = "classifier",
     embedding_col: str | None = None,
 ) -> pd.DataFrame:
-    """Считает score модели и возвращает top-k объектов каждого пользователя."""
+    """Считает score модели и возвращает топ-K объектов каждого пользователя"""
     if k <= 0:
-        raise ValueError("k должен быть положительным")
+        raise ValueError("K должен быть положительным")
 
     missing = set(feature_columns) - set(candidates.columns)
     if missing:

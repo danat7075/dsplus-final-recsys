@@ -19,7 +19,7 @@ def build_ranker_table(
     result = candidates.merge(items, on="item_id", how="left")
 
     # Реализуйте логику расчета дополнительных признаков
-    # (переиспользуйте свой код из jupyter-notebook 4 урока)
+    # Переиспользуйте свой код из тетрадки Jupyter в уроке 4
     
-    # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
     return result

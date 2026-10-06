@@ -1,4 +1,4 @@
-"""Простые генераторы кандидатов для рекомендательной системы.
+"""Простые генераторы кандидатов для рекомендательной системы
 
 Все модели имеют одинаковый интерфейс:
 
@@ -25,12 +25,12 @@ RECOMMENDATION_COLUMNS = ["uid", "item_id", "score", "rank"]
 
 
 def _empty_recommendations() -> pd.DataFrame:
-    """Создаёт пустой DataFrame с единым контрактом рекомендаций."""
+    """Создаёт пустой DataFrame с единым контрактом рекомендаций"""
     return pd.DataFrame(columns=RECOMMENDATION_COLUMNS)
 
 
 def _check_columns(df: pd.DataFrame, required: set[str], dataframe_name: str) -> None:
-    """Проверяет наличие обязательных колонок."""
+    """Проверяет наличие обязательных колонок"""
     missing = required - set(df.columns)
     if missing:
         raise ValueError(
@@ -39,12 +39,12 @@ def _check_columns(df: pd.DataFrame, required: set[str], dataframe_name: str) ->
 
 
 def _normalize_users(users: Iterable[Any]) -> list[Any]:
-    """Удаляет дубли пользователей, сохраняя исходный порядок."""
+    """Удаляет дубли пользователей, сохраняя исходный порядок"""
     return list(dict.fromkeys(users))
 
 
 class BaseRecommender(ABC):
-    """Общий интерфейс для всех генераторов рекомендаций."""
+    """Общий интерфейс для всех генераторов рекомендаций"""
 
     def __init__(self, user_col: str = "uid", item_col: str = "item_id") -> None:
         self.user_col = user_col
@@ -57,7 +57,7 @@ class BaseRecommender(ABC):
         interactions: pd.DataFrame,
         item_features: pd.DataFrame | None = None,
     ) -> "BaseRecommender":
-        """Обучает модель и возвращает self."""
+        """Обучает модель и возвращает self"""
 
     @abstractmethod
     def recommend(
@@ -65,7 +65,7 @@ class BaseRecommender(ABC):
         users: Iterable[Any],
         n_recommendations: int = 100,
     ) -> pd.DataFrame:
-        """Возвращает рекомендации в формате uid, item_id, score, rank."""
+        """Возвращает рекомендации в формате uid, item_id, score, rank"""
 
     def _check_is_fitted(self) -> None:
         if not self.is_fitted:
@@ -73,7 +73,7 @@ class BaseRecommender(ABC):
 
 
 class PopularRecommender(BaseRecommender):
-    """Рекомендует самые популярные ещё не просмотренные айтемы."""
+    """Рекомендует самые популярные ещё не просмотренные айтемы"""
 
     def __init__(
         self,
@@ -153,7 +153,7 @@ class PopularRecommender(BaseRecommender):
 
 
 class ALSRecommender(BaseRecommender):
-    """Коллаборативная модель ALS из библиотеки implicit."""
+    """Коллаборативная модель ALS из библиотеки implicit"""
 
     def __init__(
         self,
@@ -273,10 +273,10 @@ class ALSRecommender(BaseRecommender):
 
 
 class AlbumArtistRecommender(BaseRecommender):
-    """Контентная модель по совпадению альбома и исполнителя.
+    """Контентная модель по совпадению альбома и исполнителя
 
-    Сначала добавляет треки того же альбома, затем треки того же исполнителя.
-    Популярность используется как простой tie-breaker.
+    Сначала добавляет треки того же альбома, затем треки того же исполнителя
+    Популярность используется как простой tie-breaker
     """
 
     def __init__(
@@ -392,7 +392,7 @@ class AlbumArtistRecommender(BaseRecommender):
                 album_id = metadata[self.album_col]
                 artist_id = metadata[self.artist_col]
 
-                # Тот же альбом получает больший базовый вес.
+                # Тот же альбом получает больший базовый вес
                 if pd.notna(album_id):
                     for item_id, popularity in self.album_items_.get(album_id, []):
                         if item_id == history_item or item_id in seen:
@@ -425,7 +425,7 @@ class AlbumArtistRecommender(BaseRecommender):
 
 
 class InteractionItemKNNRecommender(BaseRecommender):
-    """ItemKNN на основе истории взаимодействий пользователей.
+    """ItemKNN на основе истории взаимодействий пользователей
 
     Каждый айтем представляется вектором длины num_users:
 
@@ -433,14 +433,14 @@ class InteractionItemKNNRecommender(BaseRecommender):
 
     Для пользователя строится профиль как сумма векторов айтемов из его
     истории. Свежие взаимодействия могут получать больший вес через
-    временной decay.
+    временной decay
 
     После этого профиль пользователя сравнивается с векторами всех айтемов
-    по cosine similarity.
+    по cosine similarity
 
     Важно:
         Размерность эмбеддинга равна количеству пользователей. Поэтому модель
-        может требовать много памяти при очень большом числе пользователей.
+        может требовать много памяти при очень большом числе пользователей
     """
 
     def __init__(
@@ -522,8 +522,8 @@ class InteractionItemKNNRecommender(BaseRecommender):
             self.item_to_index_
         ).to_numpy(dtype=np.int32)
 
-        # Обычная user-item матрица.
-        # Она задаёт векторы айтемов в пространстве пользователей.
+        # Обычная user-item матрица
+        # Она задаёт векторы айтемов в пространстве пользователей
         interaction_values = np.ones(
             len(data),
             dtype=np.float32,
@@ -548,8 +548,8 @@ class InteractionItemKNNRecommender(BaseRecommender):
 
         self.user_item_matrix_.eliminate_zeros()
 
-        # Отдельная матрица используется для построения профилей.
-        # В ней старые события могут иметь меньший вес.
+        # Отдельная матрица используется для построения профилей
+        # В ней старые события могут иметь меньший вес
         weighted_values = self._calculate_weights(data)
 
         self.weighted_user_item_matrix_ = csr_matrix(
@@ -564,10 +564,10 @@ class InteractionItemKNNRecommender(BaseRecommender):
         self.weighted_user_item_matrix_.sum_duplicates()
         self.weighted_user_item_matrix_.eliminate_zeros()
 
-        # Один айтем — один вектор по пользователям.
+        # Один айтем — один вектор по пользователям
         self.item_embeddings_ = self.user_item_matrix_.T.tocsr()
 
-        # Нормализуем айтемы для cosine similarity.
+        # Нормализуем айтемы для cosine similarity
         self.item_embeddings_ = self._normalize_sparse_rows(
             self.item_embeddings_
         )
@@ -585,7 +585,7 @@ class InteractionItemKNNRecommender(BaseRecommender):
         self,
         data: pd.DataFrame,
     ) -> np.ndarray:
-        """Рассчитывает временные веса взаимодействий."""
+        """Рассчитывает временные веса взаимодействий"""
 
         if self.decay_hours is None:
             return np.ones(
@@ -644,7 +644,7 @@ class InteractionItemKNNRecommender(BaseRecommender):
     def _normalize_sparse_rows(
         matrix: csr_matrix,
     ) -> csr_matrix:
-        """Выполняет L2-нормализацию строк sparse-матрицы."""
+        """Выполняет L2-нормализацию строк sparse-матрицы"""
 
         matrix = matrix.tocsr().astype(np.float32)
 
@@ -715,7 +715,7 @@ class InteractionItemKNNRecommender(BaseRecommender):
                 ]
             )
 
-            # Строим профили пользователей.
+            # Строим профили пользователей
             #
             # weighted_history:
             #     batch_size x num_items
@@ -735,7 +735,7 @@ class InteractionItemKNNRecommender(BaseRecommender):
             )
 
             # Сравниваем пользовательские профили
-            # с нормализованными векторами айтемов.
+            # с нормализованными векторами айтемов
             #
             # item_embeddings_:
             #     num_items x num_users

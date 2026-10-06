@@ -1,4 +1,4 @@
-"""Spark-предобработка событий и формирование временного train/test split."""
+"""Spark-предобработка событий и формирование временного сплита train/test"""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def create_spark_session(
 
     builder = (
         # Создайте Spark-сессию
-        # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+        # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
     )
 
 
@@ -74,7 +74,7 @@ def prepare_interactions(
     history_end_days_ago: int,
     min_item_interactions: int = 5,
 ) -> tuple[DataFrame, DataFrame]:
-    """Готовит train, сохраняя логику Pandas-реализации."""
+    """Готовит train, сохраняя логику pandas-реализации."""
     required_listens = {"uid", "item_id", "timestamp", "played_ratio_pct"}
     missing = required_listens - set(listens.columns)
     if missing:
@@ -130,14 +130,14 @@ def prepare_interactions(
 
     # Оставьте данные только между днями [window_start_day;window_end_day]
     # Присоедините признаки айтемов
-    train = # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    train = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
 
     # Оставьте только те айтемы, которые имеют min_item_interactions+ взаимодействий в обучающей выборке
-    valid_items = # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    valid_items = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
 
     # Оставьте только строки с валидными айтемами
     # Не забудьте удалить пропуски, если они будут
-    train = # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    train = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
     
     return train
 
@@ -151,15 +151,15 @@ def run_preprocessing(
     history_end_days_ago: int,
     min_item_interactions: int = 5,
 ) -> dict[str, str]:
-    """Читает исходники из S3, выполняет preprocessing и пишет результат в S3."""
+    """Читает исходники из S3, выполняет preprocessing и пишет результат в S3"""
     logger.info("Reading listens from %s", listens_uri)
 
     # Прочтите данные из S3
-    listens = # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    listens = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
 
     logger.info("Reading item features from %s", item_features_uri)
     # Прочтите данные из S3
-    item_features = # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    item_features = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
 
     train = prepare_interactions(
         listens=listens,
@@ -171,7 +171,7 @@ def run_preprocessing(
 
     # Сохраните данные в S3
     logger.info("Writing train to %s", train_uri)
-    train # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    train # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
 
     return {
         "train": train_uri

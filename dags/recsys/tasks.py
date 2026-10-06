@@ -1,4 +1,4 @@
-"""Airflow-callable этапы batch-инференса рекомендательной системы."""
+"""Airflow-callable этапы batch-инференса рекомендательной системы"""
 
 import logging
 from .candidate_generators import merge_candidates
@@ -21,7 +21,7 @@ SETTINGS = Settings()
 def preprocess_data(settings: Settings = SETTINGS):
     """Готовит историю взаимодействий для генерации кандидатов"""
     spark = create_spark_session(
-        # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+        # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
     )
     logger.info("Spark session created")
 
@@ -60,12 +60,12 @@ def preprocess_data(settings: Settings = SETTINGS):
                 )
 
 def generate_candidates(settings: Settings = SETTINGS):
-    """Обучает генераторы, объединяет их рекомендации и пишет кандидатов в S3."""
+    """Обучает генераторы, объединяет их рекомендации и пишет кандидатов в S3"""
     spark = None
 
     try:
         spark = create_spark_session(
-            # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+            # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
         )
         logger.info("Spark session created")
         
@@ -76,7 +76,7 @@ def generate_candidates(settings: Settings = SETTINGS):
         )
 
         logger.info("Reading train through Spark: %s", train_uri)
-        train = # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+        train = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
         logger.info("Train rows: %d", train.count())
         logger.info(
             "Train partitions: %d",
@@ -121,10 +121,10 @@ def generate_candidates(settings: Settings = SETTINGS):
         all_recs = []
         for model_name, model in models.items():
             # Для каждой модели соберите рекомендации
-            recs = # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+            recs = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
 
-            # Добавьте поле source (аналогично логие из урока 4)
-            recs['source'] = # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+            # Добавьте поле source (аналогично логике из урока 4)
+            recs['source'] = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
             all_recs.append(recs)
 
         candidates = merge_candidates(all_recs)
@@ -147,7 +147,7 @@ def generate_candidates(settings: Settings = SETTINGS):
 
 
 def build_ranker_features(settings: Settings = SETTINGS):
-    """Строит таблицу признаков ранжировщика и сохраняет её в S3."""
+    """Строит таблицу признаков ранжировщика и сохраняет её в S3"""
     candidates = read_table(
         settings.s3_bucket,
         str(settings.candidates_path),
@@ -185,7 +185,7 @@ def build_ranker_features(settings: Settings = SETTINGS):
 
 
 def rerank_candidates(settings: Settings = SETTINGS):
-    """Загружает модель, ранжирует кандидатов и публикует рекомендации."""
+    """Загружает модель, ранжирует кандидатов и публикует рекомендации"""
     table = read_table(
         settings.s3_bucket,
         str(settings.ranker_table_path),
