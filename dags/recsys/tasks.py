@@ -126,12 +126,18 @@ def generate_candidates(settings: Settings | None = None):
             train = train.toPandas()
         else:
             logger.info("Reading train through boto3/pandas: s3://%s/%s", settings.s3_bucket, settings.train_path)
-            train = read_table(settings.s3_bucket, str(settings.train_path))
+            train = read_table(
+                settings.s3_bucket,
+                str(settings.train_path),
+                columns=["uid", "item_id", "timestamp", "album_id", "artist_id"],
+            )
 
         logger.info(
             "Loaded train rows=%d",
             len(train)
         )
+
+        import gc
 
         users = train["uid"].dropna().unique()
 
@@ -146,31 +152,56 @@ def generate_candidates(settings: Settings | None = None):
             .drop_duplicates("item_id")
         )
 
-        models = {
-            'popular': PopularRecommender().fit(train),
-            'als': ALSRecommender(
-                factors=64,
-                random_state=settings.random_state,
-                iterations=3
-            ).fit(train),
-            'album_artist': AlbumArtistRecommender(
-                max_history_items=50,
-            ).fit(train, items),
-            'interactions_item_knn': InteractionItemKNNRecommender(
-                batch_size=64,
-            ).fit(train),
-        }
+        # Обучаем и применяем генераторы по одному, освобождая память после каждого
+        model_builders = [
+            ("popular", lambda: PopularRecommender().fit(train)),
+            (
+                "als",
+                lambda: ALSRecommender(
+                    factors=64,
+                    random_state=settings.random_state,
+                    iterations=3,
+                ).fit(train),
+            ),
+            (
+                "album_artist",
+                lambda: AlbumArtistRecommender(
+                    max_history_items=50,
+                ).fit(train, items),
+            ),
+            (
+                "interactions_item_knn",
+                lambda: InteractionItemKNNRecommender(
+                    batch_size=64,
+                ).fit(train),
+            ),
+        ]
 
         all_recs = []
-        for model_name, model in models.items():
+        for model_name, build_fn in model_builders:
+            logger.info("Fitting generator: %s", model_name)
+            model = build_fn()
             # Соберём рекомендации для каждой модели
             recs = model.recommend(users, n_recommendations=settings.top_k_candidates)
-
+            recs["uid"] = recs["uid"].astype("int32")
+            recs["item_id"] = recs["item_id"].astype("int32")
+            recs["score"] = recs["score"].astype("float32")
+            recs["rank"] = recs["rank"].astype("int16")
             # Добавим поле source (как в уроке 4)
-            recs['source'] = model_name
+            recs["source"] = model_name
+            logger.info("Generator %s produced rows=%d", model_name, len(recs))
             all_recs.append(recs)
+            del model
+            gc.collect()
+
+        del train, items
+        gc.collect()
 
         candidates = merge_candidates(all_recs)
+        del all_recs
+        gc.collect()
+
+        logger.info("Merged candidates rows=%d", len(candidates))
 
         return write_table(
             candidates,

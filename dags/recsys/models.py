@@ -256,7 +256,10 @@ class ALSRecommender(BaseRecommender):
         if n_recommendations <= 0:
             return _empty_recommendations()
 
-        rows: list[dict[str, Any]] = []
+        uid_parts: list[np.ndarray] = []
+        item_parts: list[np.ndarray] = []
+        score_parts: list[np.ndarray] = []
+        rank_parts: list[np.ndarray] = []
 
         for user_id in _normalize_users(users):
             user_idx = self.user_to_idx_.get(user_id)
@@ -283,17 +286,23 @@ class ALSRecommender(BaseRecommender):
                 item_indices = top_idx[valid]
                 scores = all_scores[item_indices]
 
-            for rank, (item_idx, score) in enumerate(
-                zip(item_indices, scores), start=1
-            ):
-                rows.append({
-                    "uid": user_id,
-                    "item_id": self.idx_to_item_[int(item_idx)],
-                    "score": float(score),
-                    "rank": rank,
-                })
+            n_out = len(item_indices)
+            if n_out == 0:
+                continue
+            uid_parts.append(np.full(n_out, user_id))
+            item_parts.append(self.idx_to_item_[np.asarray(item_indices, dtype=np.intp)])
+            score_parts.append(np.asarray(scores, dtype=np.float32))
+            rank_parts.append(np.arange(1, n_out + 1, dtype=np.int16))
 
-        return pd.DataFrame(rows, columns=RECOMMENDATION_COLUMNS)
+        if not uid_parts:
+            return _empty_recommendations()
+
+        return pd.DataFrame({
+            "uid": np.concatenate(uid_parts),
+            "item_id": np.concatenate(item_parts),
+            "score": np.concatenate(score_parts),
+            "rank": np.concatenate(rank_parts),
+        })
 
 
 class AlbumArtistRecommender(BaseRecommender):
