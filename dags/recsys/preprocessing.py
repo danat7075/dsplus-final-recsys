@@ -208,21 +208,41 @@ def run_preprocessing(
     }
 
 
-def prepare_interactions_pandas(
-    listens: pd.DataFrame,
+def prepare_interactions_from_bytes(
+    listens_bytes: bytes,
     item_features: pd.DataFrame,
     history_start_days_ago: int,
     history_end_days_ago: int,
     min_item_interactions: int = 100,
 ) -> pd.DataFrame:
-    """Резервная pandas-реализация предобработки, если в контейнере Airflow нет pyspark."""
-    df = listens[["uid", "item_id", "timestamp", "played_ratio_pct"]].dropna().drop_duplicates()
-    df["day"] = (df["timestamp"] // SECONDS_IN_DAY).astype("int32")
-    max_day = int(df["day"].max())
+    """Экономная по памяти обработка listens по row-group'ам (без загрузки всех 46 млн строк разом)."""
+    import io
+    import pyarrow.parquet as pq
+
+    pf = pq.ParquetFile(io.BytesIO(listens_bytes))
+
+    # Находим максимальный день по колонке timestamp
+    max_ts = max(
+        int(pf.read_row_group(i, columns=["timestamp"]).column("timestamp").to_pandas().max())
+        for i in range(pf.num_row_groups)
+    )
+    max_day = max_ts // SECONDS_IN_DAY
     window_start_day = max_day - history_start_days_ago
     window_end_day = max_day - history_end_days_ago
+    logger.info("Filtering listens days [%d, %d] (max_day=%d)", window_start_day, window_end_day, max_day)
 
-    df = df[(df["day"] >= window_start_day) & (df["day"] <= window_end_day)].copy()
+    parts = []
+    cols = ["uid", "item_id", "timestamp", "played_ratio_pct"]
+    for i in range(pf.num_row_groups):
+        chunk = pf.read_row_group(i, columns=cols).to_pandas().dropna()
+        days = chunk["timestamp"] // SECONDS_IN_DAY
+        mask = (days >= window_start_day) & (days <= window_end_day)
+        if mask.any():
+            sub = chunk.loc[mask].copy()
+            sub["day"] = days.loc[mask].astype("int32")
+            parts.append(sub)
+
+    df = pd.concat(parts, ignore_index=True).drop_duplicates()
     df["target"] = (df["played_ratio_pct"] >= 50).astype("int8")
 
     item_cols = [
@@ -238,5 +258,10 @@ def prepare_interactions_pandas(
     item_counts = train["item_id"].value_counts()
     valid_items = item_counts[item_counts >= min_item_interactions].index
     train = train[train["item_id"].isin(valid_items)].dropna().reset_index(drop=True)
-    logger.info("Prepared train in pandas: rows=%d, users=%d, items=%d", len(train), train["uid"].nunique(), train["item_id"].nunique())
+    logger.info(
+        "Prepared train in pandas: rows=%d, users=%d, items=%d",
+        len(train),
+        train["uid"].nunique(),
+        train["item_id"].nunique(),
+    )
     return train

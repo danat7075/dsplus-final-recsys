@@ -10,11 +10,11 @@ from .models import (
 )
 from .config import Settings
 from .features import build_ranker_table
-from .io_utils import read_table, write_table, load_json, load_pickle
+from .io_utils import get_s3_client, read_table, write_table, load_json, load_pickle
 from .preprocessing import (
     create_spark_session,
     has_pyspark,
-    prepare_interactions_pandas,
+    prepare_interactions_from_bytes,
     run_preprocessing,
 )
 from .ranking import rerank
@@ -27,11 +27,18 @@ def preprocess_data(settings: Settings | None = None):
     settings = settings or Settings()
 
     if not has_pyspark():
-        logger.info("PySpark недоступен в окружении Airflow — выполняем предобработку через pandas")
-        listens = read_table(settings.s3_bucket, settings.listens_path)
-        item_features = read_table(settings.s3_bucket, settings.item_features_path)
-        train = prepare_interactions_pandas(
-            listens=listens,
+        logger.info("PySpark недоступен в окружении Airflow — выполняем предобработку по row-group'ам через pyarrow/pandas")
+        s3 = get_s3_client()
+        listens_bytes = s3.get_object(
+            Bucket=settings.s3_bucket, Key=settings.listens_path.strip("/")
+        )["Body"].read()
+        item_features = read_table(
+            settings.s3_bucket,
+            settings.item_features_path,
+            columns=["item_id", "album_id", "artist_id", "track_length_seconds"],
+        )
+        train = prepare_interactions_from_bytes(
+            listens_bytes=listens_bytes,
             item_features=item_features,
             history_start_days_ago=settings.history_start_days_ago,
             history_end_days_ago=settings.history_end_days_ago,

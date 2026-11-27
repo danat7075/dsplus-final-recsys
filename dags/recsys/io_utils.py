@@ -7,10 +7,17 @@ from typing import Any
 
 import boto3
 import pandas as pd
+import pyarrow.parquet as pq
 from airflow.models import Variable
 
 import logging
 logger = logging.getLogger(__name__)
+
+
+def _read_parquet_bytes(raw_bytes: bytes, columns: list[str] | None = None) -> pd.DataFrame:
+    """Читает parquet из байтов через ParquetFile (обходит баг PageIndex в pyarrow)."""
+    pf = pq.ParquetFile(io.BytesIO(raw_bytes))
+    return pf.read(columns=columns).to_pandas()
 
 def get_s3_client():
     """Создаёт boto3 S3 client из Airflow Variables."""
@@ -41,7 +48,7 @@ def get_s3_client():
     return boto3.client("s3", **client_kwargs)
 
 
-def read_table(bucket: str, key: str) -> pd.DataFrame:
+def read_table(bucket: str, key: str, columns: list[str] | None = None) -> pd.DataFrame:
     """Читает одиночный parquet или Spark parquet dataset из S3."""
 
     key = str(key).strip("/")
@@ -60,9 +67,7 @@ def read_table(bucket: str, key: str) -> pd.DataFrame:
             key,
         )
 
-        return pd.read_parquet(
-            io.BytesIO(response["Body"].read())
-        )
+        return _read_parquet_bytes(response["Body"].read(), columns=columns)
 
     except s3.exceptions.NoSuchKey:
         pass
@@ -117,9 +122,7 @@ def read_table(bucket: str, key: str) -> pd.DataFrame:
             Key=parquet_key,
         )
 
-        part = pd.read_parquet(
-            io.BytesIO(response["Body"].read())
-        )
+        part = _read_parquet_bytes(response["Body"].read(), columns=columns)
 
         parts.append(part)
 
