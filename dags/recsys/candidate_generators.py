@@ -47,7 +47,7 @@ def merge_candidates(candidate_tables: list[pd.DataFrame]) -> pd.DataFrame:
     # Векторно собираем строку sources через битовую маску (без медленного groupby.agg(lambda))
     mask = 0
     for idx, col in enumerate(flag_cols):
-        mask = mask + (base[col].astype("int32") << idx)
+        mask = mask + base[col].astype("int32") * (1 << idx)
     mask_to_label = {
         m: ",".join(sources_list[i] for i in range(len(sources_list)) if (m >> i) & 1)
         for m in range(1, 1 << len(sources_list))
