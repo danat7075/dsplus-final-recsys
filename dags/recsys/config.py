@@ -28,7 +28,7 @@ class Settings:
     )
     model_path: str = Variable.get(
         "s3_model_key",
-        default_var="data/recsys/ranker/catboost_classifier_default.pkl",
+        default_var="data/recsys/ranker/catboost_best_model.pkl",
     )
     model_features_path: str = Variable.get(
         "s3_features_path",

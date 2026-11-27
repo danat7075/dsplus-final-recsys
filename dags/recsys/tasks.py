@@ -21,7 +21,9 @@ SETTINGS = Settings()
 def preprocess_data(settings: Settings = SETTINGS):
     """Готовит историю взаимодействий для генерации кандидатов"""
     spark = create_spark_session(
-        # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+        s3_endpoint=settings.s3_endpoint_url,
+        s3_access_key=settings.s3_access_key,
+        s3_secret_key=settings.s3_secret_key,
     )
     logger.info("Spark session created")
 
@@ -65,7 +67,9 @@ def generate_candidates(settings: Settings = SETTINGS):
 
     try:
         spark = create_spark_session(
-            # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+            s3_endpoint=settings.s3_endpoint_url,
+            s3_access_key=settings.s3_access_key,
+            s3_secret_key=settings.s3_secret_key,
         )
         logger.info("Spark session created")
         
@@ -76,7 +80,7 @@ def generate_candidates(settings: Settings = SETTINGS):
         )
 
         logger.info("Reading train through Spark: %s", train_uri)
-        train = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+        train = spark.read.parquet(train_uri)
         logger.info("Train rows: %d", train.count())
         logger.info(
             "Train partitions: %d",
@@ -120,11 +124,11 @@ def generate_candidates(settings: Settings = SETTINGS):
 
         all_recs = []
         for model_name, model in models.items():
-            # Для каждой модели соберите рекомендации
-            recs = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+            # Соберём рекомендации для каждой модели
+            recs = model.recommend(users, n_recommendations=settings.top_k_candidates)
 
-            # Добавьте поле source (аналогично логике из урока 4)
-            recs['source'] = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+            # Добавим поле source (как в уроке 4)
+            recs['source'] = model_name
             all_recs.append(recs)
 
         candidates = merge_candidates(all_recs)

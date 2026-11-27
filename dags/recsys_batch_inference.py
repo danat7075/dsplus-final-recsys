@@ -64,5 +64,5 @@ with DAG(
         python_callable=rerank_candidates,
     )
 
-    # восстановите линейную цепочку из задач
-    # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    # Задаём линейную цепочку выполнения задач
+    preprocess >> candidates >> features >> rerank

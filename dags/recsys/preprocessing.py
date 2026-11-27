@@ -26,12 +26,16 @@ def create_spark_session(
     
 
     builder = (
-        # Создайте Spark-сессию
-        # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+        SparkSession.builder
+        .appName(app_name)
+        .master(master)
+        .config("spark.hadoop.fs.s3a.committer.name", "file")
+        .config("spark.hadoop.fs.s3a.bucket.all.committer.magic.enabled", "false")
     )
 
 
     if s3_endpoint:
+        ssl_enabled = "true" if s3_endpoint.startswith("https://") else "false"
         builder = (
             builder
             .config("spark.hadoop.fs.s3a.endpoint", s3_endpoint)
@@ -39,10 +43,14 @@ def create_spark_session(
                 "spark.hadoop.fs.s3a.path.style.access",
                 str(s3_path_style_access).lower(),
             )
-            .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
+            .config("spark.hadoop.fs.s3a.connection.ssl.enabled", ssl_enabled)
             .config(
                 "spark.hadoop.fs.s3a.impl",
                 "org.apache.hadoop.fs.s3a.S3AFileSystem",
+            )
+            .config(
+                "spark.hadoop.fs.s3a.s3.client.factory.impl",
+                "org.apache.hadoop.fs.s3a.DefaultS3ClientFactory",
             )
         )
 
@@ -90,9 +98,14 @@ def prepare_interactions(
     if "item_id" not in item_columns:
         raise ValueError("В item_features отсутствует колонка item_id")
 
-    # Удалите пропуски и дубликаты
-    # Создайте столбцы target и day
-    listens = # your code is here ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    # Удалим пропуски и дубликаты, создадим столбцы target и day
+    listens = (
+        listens
+        .dropna(subset=["uid", "item_id", "timestamp", "played_ratio_pct"])
+        .dropDuplicates()
+        .withColumn("target", F.when(F.col("played_ratio_pct") >= 50, F.lit(1)).otherwise(F.lit(0)))
+        .withColumn("day", F.floor(F.col("timestamp") / SECONDS_IN_DAY).cast("int"))
+    )
 
     max_day = listens.agg(F.max("day").alias("max_day")).first()["max_day"]
     if max_day is None:
@@ -128,16 +141,24 @@ def prepare_interactions(
             "join может размножить строки"
         )
 
-    # Оставьте данные только между днями [window_start_day;window_end_day]
-    # Присоедините признаки айтемов
-    train = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    # Оставим данные за окно [window_start_day; window_end_day] и присоединим признаки айтемов
+    train = (
+        listens
+        .filter((F.col("day") >= window_start_day) & (F.col("day") <= window_end_day))
+        .join(items, on="item_id", how="left")
+    )
 
-    # Оставьте только те айтемы, которые имеют min_item_interactions+ взаимодействий в обучающей выборке
-    valid_items = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    # Оставим только айтемы с min_item_interactions+ взаимодействиями в train
+    valid_items = (
+        train
+        .groupBy("item_id")
+        .count()
+        .filter(F.col("count") >= min_item_interactions)
+        .select("item_id")
+    )
 
-    # Оставьте только строки с валидными айтемами
-    # Не забудьте удалить пропуски, если они будут
-    train = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    # Оставим только валидные айтемы и удалим возможные пропуски
+    train = train.join(valid_items, on="item_id", how="inner").dropna()
     
     return train
 
@@ -154,12 +175,12 @@ def run_preprocessing(
     """Читает исходники из S3, выполняет preprocessing и пишет результат в S3"""
     logger.info("Reading listens from %s", listens_uri)
 
-    # Прочтите данные из S3
-    listens = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    # Прочтём данные из S3
+    listens = spark.read.parquet(listens_uri)
 
     logger.info("Reading item features from %s", item_features_uri)
-    # Прочтите данные из S3
-    item_features = # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    # Прочтём данные из S3
+    item_features = spark.read.parquet(item_features_uri)
 
     train = prepare_interactions(
         listens=listens,
@@ -169,9 +190,9 @@ def run_preprocessing(
         min_item_interactions=min_item_interactions,
     )
 
-    # Сохраните данные в S3
+    # Сохраним результат в S3
     logger.info("Writing train to %s", train_uri)
-    train # Ваш код ╰( ͡° ͜ʖ ͡° )つ▬▬ι═══════  bzzzzzzzzzz
+    train.write.mode("overwrite").parquet(train_uri)
 
     return {
         "train": train_uri

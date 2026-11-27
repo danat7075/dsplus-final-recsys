@@ -1,0 +1,30 @@
+# Секреты и локальные переменные окружения
+.env
+.env.*
+*.env
+env.txt
+!.env.example
+
+# Python / Jupyter
+__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+.pytest_cache/
+.venv/
+venv/
+
+# Локальные данные и артефакты (хранятся в S3 / локально, не загружаются в GitLab)
+data/
+*.parquet
+*.pkl
+*.pickle
+ranker_features.json
+
+# Spark / MLflow / CatBoost и логи
+spark-warehouse/
+metastore_db/
+derby.log
+mlruns/
+catboost_info/
+*.log
