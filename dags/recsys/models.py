@@ -181,10 +181,10 @@ class ALSRecommender(BaseRecommender):
     ) -> "ALSRecommender":
         try:
             from implicit.als import AlternatingLeastSquares
-        except ImportError as error:
-            raise ImportError(
-                "Для ALSRecommender установите зависимость: pip install implicit"
-            ) from error
+            self._use_svd_fallback = False
+        except ImportError:
+            AlternatingLeastSquares = None
+            self._use_svd_fallback = True
 
         required = {self.user_col, self.item_col}
         if self.weight_col is not None:
@@ -226,13 +226,24 @@ class ALSRecommender(BaseRecommender):
             self.user_item_matrix_.data[:] = 1.0
         self.user_item_matrix_.eliminate_zeros()
 
-        self.model_ = AlternatingLeastSquares(
-            factors=self.factors,
-            regularization=self.regularization,
-            iterations=self.iterations,
-            random_state=self.random_state,
-        )
-        self.model_.fit(self.user_item_matrix_)
+        if not self._use_svd_fallback and AlternatingLeastSquares is not None:
+            self.model_ = AlternatingLeastSquares(
+                factors=self.factors,
+                regularization=self.regularization,
+                iterations=self.iterations,
+                random_state=self.random_state,
+            )
+            self.model_.fit(self.user_item_matrix_)
+        else:
+            # Резервная матричная факторизация через scipy.sparse.linalg.svds, если в среде нет implicit
+            from scipy.sparse.linalg import svds
+
+            k = min(self.factors, min(self.user_item_matrix_.shape) - 1)
+            u, s, vt = svds(self.user_item_matrix_.astype(np.float32), k=max(1, k))
+            self._user_factors = (u * s).astype(np.float32)
+            self._item_factors = vt.T.astype(np.float32)
+            self.model_ = None
+
         self.is_fitted = True
         return self
 
@@ -252,12 +263,25 @@ class ALSRecommender(BaseRecommender):
             if user_idx is None:
                 continue
 
-            item_indices, scores = self.model_.recommend(
-                userid=user_idx,
-                user_items=self.user_item_matrix_[user_idx],
-                N=n_recommendations,
-                filter_already_liked_items=True,
-            )
+            if not self._use_svd_fallback and self.model_ is not None:
+                item_indices, scores = self.model_.recommend(
+                    userid=user_idx,
+                    user_items=self.user_item_matrix_[user_idx],
+                    N=n_recommendations,
+                    filter_already_liked_items=True,
+                )
+            else:
+                all_scores = self._item_factors @ self._user_factors[user_idx]
+                seen = self.user_item_matrix_[user_idx].indices
+                if len(seen):
+                    all_scores = all_scores.copy()
+                    all_scores[seen] = -np.inf
+                top_n = min(n_recommendations, len(all_scores))
+                top_idx = np.argpartition(-all_scores, top_n - 1)[:top_n]
+                top_idx = top_idx[np.argsort(-all_scores[top_idx])]
+                valid = np.isfinite(all_scores[top_idx])
+                item_indices = top_idx[valid]
+                scores = all_scores[item_indices]
 
             for rank, (item_idx, score) in enumerate(
                 zip(item_indices, scores), start=1
