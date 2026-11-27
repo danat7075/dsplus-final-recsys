@@ -222,28 +222,74 @@ def generate_candidates(settings: Settings | None = None):
 
 def build_ranker_features(settings: Settings | None = None):
     """Строит таблицу признаков ранжировщика и сохраняет её в S3"""
-    settings = settings or Settings()
-    candidates = read_table(
-        settings.s3_bucket,
-        str(settings.candidates_path),
-    )
+    import gc
 
+    settings = settings or Settings()
+
+    # Читаем таблицы по очереди и считаем агрегаты, не держа все 3 таблицы в RAM одновременно
     train = read_table(
         settings.s3_bucket,
         str(settings.train_path),
+        columns=["uid", "item_id", "timestamp", "day", "track_length_seconds", "album_id", "artist_id"],
     )
+    max_day = int(train["day"].max())
+    max_train_ts = int(train["timestamp"].max())
+
+    item_cols = [c for c in ["item_id", "track_length_seconds", "album_id", "artist_id"] if c in train.columns]
+    items = train[item_cols].drop_duplicates("item_id").copy()
+
+    last_30d = train[train["day"] > max_day - settings.popularity_window_days]
+    item_users_30d = last_30d.groupby("item_id")["uid"].nunique()
+    del last_30d
+
+    item_users_all = train.groupby("item_id")["uid"].nunique()
+    artist_users_all = train.groupby("artist_id")["uid"].nunique()
+    user_unique_items = train.groupby("uid")["item_id"].nunique()
+    del train
+    gc.collect()
 
     likes = read_table(
         settings.s3_bucket,
         str(settings.likes_path),
+        columns=["uid", "item_id", "timestamp"],
     )
+    likes = likes[likes["timestamp"] <= max_train_ts]
+    likes_with_artist = likes.merge(items[["item_id", "artist_id"]], on="item_id", how="inner")
+    del likes
+    user_artist_likes = (
+        likes_with_artist.groupby(["uid", "artist_id"], as_index=False)["item_id"]
+        .nunique()
+        .rename(columns={"item_id": "liked_tracks_by_artist_before"})
+    )
+    del likes_with_artist
+    gc.collect()
 
-    table = build_ranker_table(
-        candidates=candidates,
-        train=train,
-        likes=likes,
-        popularity_window_days=settings.popularity_window_days,
+    table = read_table(
+        settings.s3_bucket,
+        str(settings.candidates_path),
     )
+    if "sources" in table.columns:
+        table = table.drop(columns=["sources"])
+
+    table = table.merge(items, on="item_id", how="left")
+    del items
+
+    table["item_unique_users_last_30d"] = table["item_id"].map(item_users_30d).fillna(0).astype("int32")
+    table["item_unique_users_all_time"] = table["item_id"].map(item_users_all).fillna(0).astype("int32")
+    table["artist_unique_users_all_time"] = table["artist_id"].map(artist_users_all).fillna(0).astype("int32")
+    table["unique_listened_tracks_before"] = table["uid"].map(user_unique_items).fillna(0).astype("int32")
+    del item_users_30d, item_users_all, artist_users_all, user_unique_items
+
+    table = table.merge(user_artist_likes, on=["uid", "artist_id"], how="left")
+    table["liked_tracks_by_artist_before"] = table["liked_tracks_by_artist_before"].fillna(0).astype("int32")
+    del user_artist_likes
+
+    for col in table.columns:
+        if col.startswith("score_"):
+            table[col] = table[col].fillna(0.0).astype("float32")
+        elif col.startswith("rank_"):
+            table[col] = table[col].fillna(200).astype("int16")
+    gc.collect()
 
     logger.info(
         "Ranker table built: rows=%d, columns=%d, memory=%.2f MB",
@@ -262,10 +308,6 @@ def build_ranker_features(settings: Settings | None = None):
 def rerank_candidates(settings: Settings | None = None):
     """Загружает модель, ранжирует кандидатов и публикует рекомендации"""
     settings = settings or Settings()
-    table = read_table(
-        settings.s3_bucket,
-        str(settings.ranker_table_path),
-    )
 
     model = load_pickle(
         settings.s3_bucket,
@@ -275,6 +317,13 @@ def rerank_candidates(settings: Settings | None = None):
     features = load_json(
         settings.s3_bucket,
         str(settings.model_features_path),
+    )
+
+    needed_cols = list(dict.fromkeys(["uid", "item_id"] + list(features)))
+    table = read_table(
+        settings.s3_bucket,
+        str(settings.ranker_table_path),
+        columns=needed_cols,
     )
 
     embedding = (
@@ -291,6 +340,8 @@ def rerank_candidates(settings: Settings | None = None):
         settings.model_type,
         embedding,
     )
+
+    logger.info("Published recommendations rows=%d, users=%d", len(recs), recs["uid"].nunique())
 
     return write_table(
         recs,

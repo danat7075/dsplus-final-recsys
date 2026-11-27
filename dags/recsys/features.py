@@ -47,32 +47,30 @@ def build_ranker_table(
 
     if "artist_id" in items.columns:
         likes_with_artist = likes_hist.merge(
-            items[["item_id", "artist_id"]], on="item_id", how="left"
+            items[["item_id", "artist_id"]], on="item_id", how="inner"
         )
         user_artist_likes = (
-            likes_with_artist.groupby(["uid", "artist_id"])["item_id"]
+            likes_with_artist.groupby(["uid", "artist_id"], as_index=False)["item_id"]
             .nunique()
-            .rename("liked_tracks_by_artist_before")
+            .rename(columns={"item_id": "liked_tracks_by_artist_before"})
         )
+        result = result.merge(user_artist_likes, on=["uid", "artist_id"], how="left")
         result["liked_tracks_by_artist_before"] = (
-            result.set_index(["uid", "artist_id"])
-            .index.map(user_artist_likes)
-            .fillna(0)
-            .astype(int)
+            result["liked_tracks_by_artist_before"].fillna(0).astype("int32")
         )
     else:
         result["liked_tracks_by_artist_before"] = 0
 
     user_unique_items = train.groupby("uid")["item_id"].nunique()
     result["unique_listened_tracks_before"] = (
-        result["uid"].map(user_unique_items).fillna(0).astype(int)
+        result["uid"].map(user_unique_items).fillna(0).astype("int32")
     )
 
     # Заполняем пропуски в скорах и рангах генераторов так же, как в уроке 4
     for col in result.columns:
         if col.startswith("score_"):
-            result[col] = result[col].fillna(0.0)
+            result[col] = result[col].fillna(0.0).astype("float32")
         elif col.startswith("rank_"):
-            result[col] = result[col].fillna(200)
+            result[col] = result[col].fillna(200).astype("int16")
 
     return result
