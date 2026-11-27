@@ -221,20 +221,21 @@ def prepare_interactions_from_file(
 
     pf = pq.ParquetFile(listens_path)
 
-    # Находим максимальный день по колонке timestamp
-    max_ts = max(
-        int(pf.read_row_group(i, columns=["timestamp"]).column("timestamp").to_pandas().max())
-        for i in range(pf.num_row_groups)
-    )
+    # Находим максимальный день по колонке timestamp (батчами по 250 тыс. строк)
+    max_ts = 0
+    for batch in pf.iter_batches(batch_size=250_000, columns=["timestamp"]):
+        b_max = int(batch.column(0).to_pandas().max())
+        if b_max > max_ts:
+            max_ts = b_max
     max_day = max_ts // SECONDS_IN_DAY
     window_start_day = max_day - history_start_days_ago
     window_end_day = max_day - history_end_days_ago
-    logger.info("Filtering listens days [%d, %d] (max_day=%d)", window_start_day, window_end_day, max_day)
+    logger.info("Filtering listens days [%d, %d] (max_day=%d, row_groups=%d)", window_start_day, window_end_day, max_day, pf.num_row_groups)
 
     parts = []
     cols = ["uid", "item_id", "timestamp", "played_ratio_pct"]
-    for i in range(pf.num_row_groups):
-        chunk = pf.read_row_group(i, columns=cols).to_pandas().dropna()
+    for batch in pf.iter_batches(batch_size=250_000, columns=cols):
+        chunk = batch.to_pandas().dropna()
         days = chunk["timestamp"] // SECONDS_IN_DAY
         mask = (days >= window_start_day) & (days <= window_end_day)
         if mask.any():
