@@ -20,14 +20,14 @@ def merge_candidates(candidate_tables: list[pd.DataFrame]) -> pd.DataFrame:
     if missing:
         raise ValueError(f"В кандидатах отсутствуют колонки: {sorted(missing)}")
 
+    sources_list = sorted(combined["source"].dropna().astype(str).unique())
+
     base = combined.groupby(["uid", "item_id"], as_index=False).agg(
-        sources=("source", lambda values: ",".join(sorted(set(values)))),
         best_candidate_score=("score", "max"),
         best_source_rank=("rank", "min"),
-        n_sources=("source", "nunique"),
     )
 
-    for source in sorted(combined["source"].dropna().unique()):
+    for source in sources_list:
         part = combined.loc[
             combined["source"] == source,
             ["uid", "item_id", "score", "rank"],
@@ -40,5 +40,18 @@ def merge_candidates(candidate_tables: list[pd.DataFrame]) -> pd.DataFrame:
         base[f"is_from_{source}"] = (
             base[f"is_from_{source}"].fillna(0).astype("int8")
         )
+
+    flag_cols = [f"is_from_{source}" for source in sources_list]
+    base["n_sources"] = base[flag_cols].sum(axis=1).astype("int8")
+
+    # Векторно собираем строку sources через битовую маску (без медленного groupby.agg(lambda))
+    mask = 0
+    for idx, col in enumerate(flag_cols):
+        mask = mask + (base[col].astype("int32") << idx)
+    mask_to_label = {
+        m: ",".join(sources_list[i] for i in range(len(sources_list)) if (m >> i) & 1)
+        for m in range(1, 1 << len(sources_list))
+    }
+    base["sources"] = mask.map(mask_to_label)
 
     return base
