@@ -208,18 +208,18 @@ def run_preprocessing(
     }
 
 
-def prepare_interactions_from_bytes(
-    listens_bytes: bytes,
+def prepare_interactions_from_file(
+    listens_path: str,
     item_features: pd.DataFrame,
     history_start_days_ago: int,
     history_end_days_ago: int,
     min_item_interactions: int = 100,
 ) -> pd.DataFrame:
-    """Экономная по памяти обработка listens по row-group'ам (без загрузки всех 46 млн строк разом)."""
-    import io
+    """Экономная по памяти обработка listens с диска по row-group'ам (без загрузки 46 млн строк в RAM)."""
+    import gc
     import pyarrow.parquet as pq
 
-    pf = pq.ParquetFile(io.BytesIO(listens_bytes))
+    pf = pq.ParquetFile(listens_path)
 
     # Находим максимальный день по колонке timestamp
     max_ts = max(
@@ -239,25 +239,38 @@ def prepare_interactions_from_bytes(
         mask = (days >= window_start_day) & (days <= window_end_day)
         if mask.any():
             sub = chunk.loc[mask].copy()
-            sub["day"] = days.loc[mask].astype("int32")
-            parts.append(sub)
+            sub["uid"] = sub["uid"].astype("int32")
+            sub["item_id"] = sub["item_id"].astype("int32")
+            sub["timestamp"] = sub["timestamp"].astype("int32")
+            sub["target"] = (sub["played_ratio_pct"] >= 50).astype("int8")
+            sub["day"] = days.loc[mask].astype("int16")
+            parts.append(sub[["uid", "item_id", "timestamp", "target", "day"]])
+        del chunk, days, mask
 
     df = pd.concat(parts, ignore_index=True).drop_duplicates()
-    df["target"] = (df["played_ratio_pct"] >= 50).astype("int8")
+    del parts
+    gc.collect()
+
+    # Фильтруем редкие айтемы ДО join с каталогом, чтобы ещё сильнее снизить пик памяти
+    item_counts = df["item_id"].value_counts()
+    valid_items = item_counts[item_counts >= min_item_interactions].index
+    df = df[df["item_id"].isin(valid_items)].copy()
+    del item_counts, valid_items
+    gc.collect()
 
     item_cols = [
         c for c in ("item_id", "album_id", "artist_id", "track_length_seconds")
         if c in item_features.columns
     ]
     items = item_features[item_cols].drop_duplicates("item_id").copy()
+    items["item_id"] = items["item_id"].astype("int32")
     for col in ("album_id", "artist_id"):
         if col in items.columns:
-            items[col] = items[col].fillna(-1)
+            items[col] = items[col].fillna(-1).astype("int32")
+    if "track_length_seconds" in items.columns:
+        items["track_length_seconds"] = items["track_length_seconds"].astype("int32")
 
-    train = df.merge(items, on="item_id", how="left")
-    item_counts = train["item_id"].value_counts()
-    valid_items = item_counts[item_counts >= min_item_interactions].index
-    train = train[train["item_id"].isin(valid_items)].dropna().reset_index(drop=True)
+    train = df.merge(items, on="item_id", how="left").dropna().reset_index(drop=True)
     logger.info(
         "Prepared train in pandas: rows=%d, users=%d, items=%d",
         len(train),

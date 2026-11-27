@@ -14,7 +14,7 @@ from .io_utils import get_s3_client, read_table, write_table, load_json, load_pi
 from .preprocessing import (
     create_spark_session,
     has_pyspark,
-    prepare_interactions_from_bytes,
+    prepare_interactions_from_file,
     run_preprocessing,
 )
 from .ranking import rerank
@@ -27,23 +27,31 @@ def preprocess_data(settings: Settings | None = None):
     settings = settings or Settings()
 
     if not has_pyspark():
-        logger.info("PySpark недоступен в окружении Airflow — выполняем предобработку по row-group'ам через pyarrow/pandas")
+        import os
+        import tempfile
+
+        logger.info("PySpark недоступен в окружении Airflow — выполняем предобработку с диска по row-group'ам")
         s3 = get_s3_client()
-        listens_bytes = s3.get_object(
-            Bucket=settings.s3_bucket, Key=settings.listens_path.strip("/")
-        )["Body"].read()
         item_features = read_table(
             settings.s3_bucket,
             settings.item_features_path,
             columns=["item_id", "album_id", "artist_id", "track_length_seconds"],
         )
-        train = prepare_interactions_from_bytes(
-            listens_bytes=listens_bytes,
-            item_features=item_features,
-            history_start_days_ago=settings.history_start_days_ago,
-            history_end_days_ago=settings.history_end_days_ago,
-            min_item_interactions=settings.min_item_interactions,
-        )
+        with tempfile.NamedTemporaryFile(suffix=".parquet", delete=False) as tmp:
+            tmp_path = tmp.name
+        try:
+            s3.download_file(settings.s3_bucket, settings.listens_path.strip("/"), tmp_path)
+            train = prepare_interactions_from_file(
+                listens_path=tmp_path,
+                item_features=item_features,
+                history_start_days_ago=settings.history_start_days_ago,
+                history_end_days_ago=settings.history_end_days_ago,
+                min_item_interactions=settings.min_item_interactions,
+            )
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
         uri = write_table(train, settings.s3_bucket, f"{settings.train_path}/part-00000.parquet")
         logger.info("Train written to %s (rows=%d)", uri, len(train))
         return {"train": f"s3://{settings.s3_bucket}/{settings.train_path}"}
