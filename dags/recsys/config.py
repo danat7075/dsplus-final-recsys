@@ -1,6 +1,6 @@
 """Централизованная конфигурация batch-инференса через Airflow Variables"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from airflow.models import Variable
 
@@ -9,34 +9,56 @@ from airflow.models import Variable
 class Settings:
     """Неизменяемые настройки путей, окон данных и параметров моделей"""
 
-    s3_bucket: str = Variable.get("s3_bucket_name", default_var="your-bucket-name")
-    s3_access_key: str | None = Variable.get("s3_access_key", default_var=None)
-    s3_secret_key: str | None = Variable.get("s3_secret_key", default_var=None)
-    s3_endpoint_url: str | None = Variable.get("s3_endpoint_url", default_var=None)
+    s3_bucket: str = field(
+        default_factory=lambda: Variable.get("s3_bucket_name", default_var="your-bucket-name")
+    )
+    s3_access_key: str | None = field(
+        default_factory=lambda: Variable.get("s3_access_key", default_var=None)
+    )
+    s3_secret_key: str | None = field(
+        default_factory=lambda: Variable.get("s3_secret_key", default_var=None)
+    )
+    s3_endpoint_url: str | None = field(
+        default_factory=lambda: Variable.get("s3_endpoint_url", default_var=None)
+    )
 
-    listens_path: str = Variable.get(
-        "s3_listens_path", default_var="data/logs/listens.parquet"
+    listens_path: str = field(
+        default_factory=lambda: Variable.get(
+            "s3_listens_path", default_var="data/logs/listens.parquet"
+        )
     )
-    likes_path: str = Variable.get(
-        "s3_likes_path", default_var="data/logs/likes.parquet"
+    likes_path: str = field(
+        default_factory=lambda: Variable.get(
+            "s3_likes_path", default_var="data/logs/likes.parquet"
+        )
     )
-    item_features_path: str = Variable.get(
-        "s3_item_features_path", default_var="data/catalog/item_features.parquet"
+    item_features_path: str = field(
+        default_factory=lambda: Variable.get(
+            "s3_item_features_path", default_var="data/catalog/item_features.parquet"
+        )
     )
-    work_dir: str = Variable.get(
-        "s3_recsys_work_dir", default_var="data/recsys/batch"
+    work_dir: str = field(
+        default_factory=lambda: Variable.get(
+            "s3_recsys_work_dir", default_var="data/recsys/batch"
+        )
     )
-    model_path: str = Variable.get(
-        "s3_model_key",
-        default_var="data/recsys/ranker/catboost_best_model.pkl",
+    model_path: str = field(
+        default_factory=lambda: Variable.get(
+            "s3_model_key",
+            default_var="data/recsys/ranker/catboost_best_model.pkl",
+        )
     )
-    model_features_path: str = Variable.get(
-        "s3_features_path",
-        default_var="data/recsys/ranker/ranker_features.json",
+    model_features_path: str = field(
+        default_factory=lambda: Variable.get(
+            "s3_features_path",
+            default_var="data/recsys/ranker/ranker_features.json",
+        )
     )
-    published_recs_path: str = Variable.get(
-        "s3_published_recs_path",
-        default_var="data/recsys/ranker/recommendations.parquet",
+    published_recs_path: str = field(
+        default_factory=lambda: Variable.get(
+            "s3_published_recs_path",
+            default_var="data/recsys/ranker/recommendations.parquet",
+        )
     )
 
     history_start_days_ago: int = 75

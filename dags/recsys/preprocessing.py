@@ -3,14 +3,22 @@
 from __future__ import annotations
 
 import logging
-from typing import Final
+from typing import Any, Final
 
-from pyspark.sql import DataFrame, SparkSession
-from pyspark.sql import functions as F
+import pandas as pd
 
 SECONDS_IN_DAY: Final[int] = 24 * 60 * 60
 
 logger = logging.getLogger(__name__)
+
+
+def has_pyspark() -> bool:
+    """Проверяет, доступен ли pyspark в текущем окружении Airflow."""
+    try:
+        import pyspark  # noqa: F401
+        return True
+    except ImportError:
+        return False
 
 
 def create_spark_session(
@@ -20,10 +28,9 @@ def create_spark_session(
     s3_access_key: str | None = None,
     s3_secret_key: str | None = None,
     s3_path_style_access: bool = True,
-) -> SparkSession:
+) -> Any:
     """Создаёт SparkSession для локального запуска и работы с S3/MinIO."""
-
-    
+    from pyspark.sql import SparkSession
 
     builder = (
         SparkSession.builder
@@ -76,13 +83,15 @@ def create_spark_session(
 
 
 def prepare_interactions(
-    listens: DataFrame,
-    item_features: DataFrame,
+    listens: Any,
+    item_features: Any,
     history_start_days_ago: int,
     history_end_days_ago: int,
     min_item_interactions: int = 5,
-) -> tuple[DataFrame, DataFrame]:
+) -> Any:
     """Готовит train, сохраняя логику pandas-реализации."""
+    from pyspark.sql import functions as F
+
     required_listens = {"uid", "item_id", "timestamp", "played_ratio_pct"}
     missing = required_listens - set(listens.columns)
     if missing:
@@ -164,7 +173,7 @@ def prepare_interactions(
 
 
 def run_preprocessing(
-    spark: SparkSession,
+    spark: Any,
     listens_uri: str,
     item_features_uri: str,
     train_uri: str,
@@ -197,3 +206,37 @@ def run_preprocessing(
     return {
         "train": train_uri
     }
+
+
+def prepare_interactions_pandas(
+    listens: pd.DataFrame,
+    item_features: pd.DataFrame,
+    history_start_days_ago: int,
+    history_end_days_ago: int,
+    min_item_interactions: int = 100,
+) -> pd.DataFrame:
+    """Резервная pandas-реализация предобработки, если в контейнере Airflow нет pyspark."""
+    df = listens[["uid", "item_id", "timestamp", "played_ratio_pct"]].dropna().drop_duplicates()
+    df["day"] = (df["timestamp"] // SECONDS_IN_DAY).astype("int32")
+    max_day = int(df["day"].max())
+    window_start_day = max_day - history_start_days_ago
+    window_end_day = max_day - history_end_days_ago
+
+    df = df[(df["day"] >= window_start_day) & (df["day"] <= window_end_day)].copy()
+    df["target"] = (df["played_ratio_pct"] >= 50).astype("int8")
+
+    item_cols = [
+        c for c in ("item_id", "album_id", "artist_id", "track_length_seconds")
+        if c in item_features.columns
+    ]
+    items = item_features[item_cols].drop_duplicates("item_id").copy()
+    for col in ("album_id", "artist_id"):
+        if col in items.columns:
+            items[col] = items[col].fillna(-1)
+
+    train = df.merge(items, on="item_id", how="left")
+    item_counts = train["item_id"].value_counts()
+    valid_items = item_counts[item_counts >= min_item_interactions].index
+    train = train[train["item_id"].isin(valid_items)].dropna().reset_index(drop=True)
+    logger.info("Prepared train in pandas: rows=%d, users=%d, items=%d", len(train), train["uid"].nunique(), train["item_id"].nunique())
+    return train

@@ -11,15 +11,36 @@ from .models import (
 from .config import Settings
 from .features import build_ranker_table
 from .io_utils import read_table, write_table, load_json, load_pickle
-from .preprocessing import create_spark_session, run_preprocessing
+from .preprocessing import (
+    create_spark_session,
+    has_pyspark,
+    prepare_interactions_pandas,
+    run_preprocessing,
+)
 from .ranking import rerank
 
 logger = logging.getLogger(__name__)
-SETTINGS = Settings()
 
 
-def preprocess_data(settings: Settings = SETTINGS):
+def preprocess_data(settings: Settings | None = None):
     """Готовит историю взаимодействий для генерации кандидатов"""
+    settings = settings or Settings()
+
+    if not has_pyspark():
+        logger.info("PySpark недоступен в окружении Airflow — выполняем предобработку через pandas")
+        listens = read_table(settings.s3_bucket, settings.listens_path)
+        item_features = read_table(settings.s3_bucket, settings.item_features_path)
+        train = prepare_interactions_pandas(
+            listens=listens,
+            item_features=item_features,
+            history_start_days_ago=settings.history_start_days_ago,
+            history_end_days_ago=settings.history_end_days_ago,
+            min_item_interactions=settings.min_item_interactions,
+        )
+        uri = write_table(train, settings.s3_bucket, f"{settings.train_path}/part-00000.parquet")
+        logger.info("Train written to %s (rows=%d)", uri, len(train))
+        return {"train": f"s3://{settings.s3_bucket}/{settings.train_path}"}
+
     spark = create_spark_session(
         s3_endpoint=settings.s3_endpoint_url,
         s3_access_key=settings.s3_access_key,
@@ -61,33 +82,36 @@ def preprocess_data(settings: Settings = SETTINGS):
                     "Spark JVM already stopped; ignoring stop error"
                 )
 
-def generate_candidates(settings: Settings = SETTINGS):
+
+def generate_candidates(settings: Settings | None = None):
     """Обучает генераторы, объединяет их рекомендации и пишет кандидатов в S3"""
+    settings = settings or Settings()
     spark = None
 
     try:
-        spark = create_spark_session(
-            s3_endpoint=settings.s3_endpoint_url,
-            s3_access_key=settings.s3_access_key,
-            s3_secret_key=settings.s3_secret_key,
-        )
-        logger.info("Spark session created")
-        
+        if has_pyspark():
+            spark = create_spark_session(
+                s3_endpoint=settings.s3_endpoint_url,
+                s3_access_key=settings.s3_access_key,
+                s3_secret_key=settings.s3_secret_key,
+            )
+            logger.info("Spark session created")
 
-        train_uri = (
-            f"s3a://{settings.s3_bucket}/"
-            f"{settings.train_path}"
-        )
-
-        logger.info("Reading train through Spark: %s", train_uri)
-        train = spark.read.parquet(train_uri)
-        logger.info("Train rows: %d", train.count())
-        logger.info(
-            "Train partitions: %d",
-            train.rdd.getNumPartitions(),
-        )
-
-        train = train.toPandas()
+            train_uri = (
+                f"s3a://{settings.s3_bucket}/"
+                f"{settings.train_path}"
+            )
+            logger.info("Reading train through Spark: %s", train_uri)
+            train = spark.read.parquet(train_uri)
+            logger.info("Train rows: %d", train.count())
+            logger.info(
+                "Train partitions: %d",
+                train.rdd.getNumPartitions(),
+            )
+            train = train.toPandas()
+        else:
+            logger.info("Reading train through boto3/pandas: s3://%s/%s", settings.s3_bucket, settings.train_path)
+            train = read_table(settings.s3_bucket, str(settings.train_path))
 
         logger.info(
             "Loaded train rows=%d",
@@ -150,8 +174,9 @@ def generate_candidates(settings: Settings = SETTINGS):
                 )
 
 
-def build_ranker_features(settings: Settings = SETTINGS):
+def build_ranker_features(settings: Settings | None = None):
     """Строит таблицу признаков ранжировщика и сохраняет её в S3"""
+    settings = settings or Settings()
     candidates = read_table(
         settings.s3_bucket,
         str(settings.candidates_path),
@@ -188,8 +213,9 @@ def build_ranker_features(settings: Settings = SETTINGS):
     )
 
 
-def rerank_candidates(settings: Settings = SETTINGS):
+def rerank_candidates(settings: Settings | None = None):
     """Загружает модель, ранжирует кандидатов и публикует рекомендации"""
+    settings = settings or Settings()
     table = read_table(
         settings.s3_bucket,
         str(settings.ranker_table_path),
