@@ -305,10 +305,40 @@
 
 ## 5. Проектирование Airflow DAG
 
+Реализован пайплайн пакетного расчёта рекомендаций `recsys_batch_inference` в `dags/recsys_batch_inference.py` и вспомогательных модулях `dags/recsys/` (`config.py`, `io_utils.py`, `preprocessing.py`, `models.py`, `candidate_generators.py`, `features.py`, `ranking.py`, `tasks.py`).
+
+**Архитектура и настройки DAG:**
+- Расписание: `@weekly` (`catchup=False`, `max_active_runs=1`), чтобы исключить параллельный запуск и перезапись одних и тех же файлов в S3.
+- Все 11 параметров подключения и путей вынесены в Airflow Variables (`s3_bucket_name`, `s3_access_key`, `s3_secret_key`, `s3_endpoint_url`, `s3_listens_path`, `s3_likes_path`, `s3_item_features_path`, `s3_recsys_work_dir`, `s3_model_key`, `s3_features_path`, `s3_published_recs_path`) и читаются через `Settings` в момент выполнения задачи; секреты в коде не хранятся.
+- В самом файле DAG нет тяжёлых вычислений и обработки DataFrame. Промежуточные таблицы сохраняются в S3, а через XCom между задачами передаются только URI файлов.
+- Цепочка из 4 `PythonOperator`:
+  `preprocess_data >> generate_candidates >> build_ranker_features >> rerank_candidates`
+
+**Ограничения для учебного кластера и технические решения:**
+- Историческое окно ограничено 45 днями (`[T - 75; T - 30]`, фактически дни `225–270`), порог фильтрации редких треков увеличен до `min_item_interactions = 100`.
+- Для стабильной работы в условиях ограниченной памяти воркера Airflow реализованы потоковое чтение `listens.parquet` батчами, последовательный запуск генераторов с освобождением памяти, быстрая агрегация кандидатов без дубликатов пар `(uid, item_id)` и батчевый скоринг CatBoost.
+
+**Результаты успешного запуска в Airflow (`manual__2026-11-27T22:35:18.460039+00:00`):**
+- DAG импортировался без ошибок, все 4 задачи завершились со статусом `success`:
+  1. `preprocess_data` (`23 сек`): `5 507 140` строк, `8 324` пользователя, `15 591` трек → `data/recsys/batch/candgen_train/`.
+  2. `generate_candidates` (`10 мин 02 сек`): объединено `2 555 470` уникальных кандидатов от 4 генераторов (`popular`, `als`, `album_artist`, `interactions_item_knn`) → `data/recsys/batch/all_candidates.parquet`.
+  3. `build_ranker_features` (`21 сек`): собрана таблица признаков (`2 555 470` строк, `25` колонок) без утечки данных → `data/recsys/batch/ranker_features.parquet`.
+  4. `rerank_candidates` (`7 сек`): загружена модель `catboost_best_model.pkl` и список из `23` признаков `ranker_features.json`, выполнено ранжирование с воспроизводимой сортировкой и публикация топ-20 треков на пользователя (`166 480` строк, `8 324` уникальных `uid`, ровно по `20` рекомендаций на пользователя, колонки `uid`, `item_id`, `rank`, `ranker_score`) → `data/recsys/ranker/recommendations.parquet`.
+
 
 ---
 
 ## 6. Подготовка артефактов и репозитория
+
+Выполнена финальная проверка и упаковка проекта для сдачи:
+- **Документация и отчёт:** заполнены все разделы `0–6` в `ds_plus_final_project.md` с сохранением структуры шаблона; оформлен подробный `README.md` с описанием структуры проекта, путей к артефактам в S3, инструкциями по запуску всех этапов, а также обязательными реквизитами учебной БД (`DB_NAME = playground_ds_20260329_c82965ed5e`, `user = ds_20260329_c82965ed5e`).
+- **Ноутбуки и код:** тетради `ds_plus_final_EDA.ipynb` и `ds_plus_final_experiments.ipynb` полностью прогнаны, содержат сохранённые выводы и графики и воспроизводятся с нуля; модули `models.py`, `dags/recsys_batch_inference.py` и `dags/recsys/*.py` очищены от заглушек и проверены на синтаксис.
+- **Зависимости:** зафиксированы версии используемых библиотек в `requirements.txt`.
+- **Артефакты в S3 (`s3-ds-20260329-c82965ed5e`) и MLflow:**
+  - выборки EDA: `data/prod/recsys/candgen/{train,val,test}/`;
+  - эксперименты и модели: 5 завершённых запусков в MLflow (`RecSys_Experiment`), лучшая модель `data/recsys/ranker/catboost_best_model.pkl` и список признаков `data/recsys/ranker/ranker_features.json`;
+  - результаты пакетного инференса Airflow: `data/recsys/batch/candgen_train/`, `data/recsys/batch/all_candidates.parquet`, `data/recsys/batch/ranker_features.parquet`, `data/recsys/ranker/recommendations.parquet`.
+- **Репозиторий и безопасность:** репозиторий переведён в статус `Private`, добавлен участник `ds-admin-3` (роль `Developer`), настроен `.gitignore`; секреты, `.env`-файлы, локальные Parquet/PKL/JSON-артефакты и временные файлы в Git не попадают.
 
 
 ---

@@ -1,0 +1,19 @@
+# Основные библиотеки для анализа данных и моделирования (шаг 4)
+pandas==3.1.1
+numpy==2.4.6
+pyarrow==26.0.1
+fastparquet==2026.11.0
+scipy==1.17.1
+scikit-learn==1.9.1
+implicit==0.7.3
+catboost==1.2.10
+mlflow==3.18.0
+boto3==1.44.13
+matplotlib==3.11.2
+seaborn==0.13.2
+python-dotenv==1.2.4
+jupyterlab==4.6.6
+ipykernel==7.4.0
+
+# Распределённая обработка данных на кластере (шаги 2–3 и DAG)
+pyspark==3.3.2
