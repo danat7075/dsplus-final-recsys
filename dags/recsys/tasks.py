@@ -9,7 +9,11 @@ from .models import (
     InteractionItemKNNRecommender
 )
 from .config import Settings
-from .features import build_ranker_table
+from .features import (
+    attach_ranker_features,
+    compute_train_history_stats,
+    compute_user_artist_likes,
+)
 from .io_utils import get_s3_client, read_table, write_table, load_json, load_pickle
 from .preprocessing import (
     create_spark_session,
@@ -226,25 +230,16 @@ def build_ranker_features(settings: Settings | None = None):
 
     settings = settings or Settings()
 
-    # Читаем таблицы по очереди и считаем агрегаты, не держа все 3 таблицы в RAM одновременно
+    # Читаем таблицы по очереди, чтобы не держать train, likes и candidates в RAM одновременно
     train = read_table(
         settings.s3_bucket,
         str(settings.train_path),
         columns=["uid", "item_id", "timestamp", "day", "track_length_seconds", "album_id", "artist_id"],
     )
-    max_day = int(train["day"].max())
-    max_train_ts = int(train["timestamp"].max())
-
-    item_cols = [c for c in ["item_id", "track_length_seconds", "album_id", "artist_id"] if c in train.columns]
-    items = train[item_cols].drop_duplicates("item_id").copy()
-
-    last_30d = train[train["day"] > max_day - settings.popularity_window_days]
-    item_users_30d = last_30d.groupby("item_id")["uid"].nunique()
-    del last_30d
-
-    item_users_all = train.groupby("item_id")["uid"].nunique()
-    artist_users_all = train.groupby("artist_id")["uid"].nunique()
-    user_unique_items = train.groupby("uid")["item_id"].nunique()
+    train_stats = compute_train_history_stats(
+        train=train,
+        popularity_window_days=settings.popularity_window_days,
+    )
     del train
     gc.collect()
 
@@ -253,42 +248,24 @@ def build_ranker_features(settings: Settings | None = None):
         str(settings.likes_path),
         columns=["uid", "item_id", "timestamp"],
     )
-    likes = likes[likes["timestamp"] <= max_train_ts]
-    likes_with_artist = likes.merge(items[["item_id", "artist_id"]], on="item_id", how="inner")
-    del likes
-    user_artist_likes = (
-        likes_with_artist.groupby(["uid", "artist_id"], as_index=False)["item_id"]
-        .nunique()
-        .rename(columns={"item_id": "liked_tracks_by_artist_before"})
+    user_artist_likes = compute_user_artist_likes(
+        likes=likes,
+        items=train_stats["items"],
+        max_train_ts=train_stats["max_train_ts"],
     )
-    del likes_with_artist
+    del likes
     gc.collect()
 
-    table = read_table(
+    candidates = read_table(
         settings.s3_bucket,
         str(settings.candidates_path),
     )
-    if "sources" in table.columns:
-        table = table.drop(columns=["sources"])
-
-    table = table.merge(items, on="item_id", how="left")
-    del items
-
-    table["item_unique_users_last_30d"] = table["item_id"].map(item_users_30d).fillna(0).astype("int32")
-    table["item_unique_users_all_time"] = table["item_id"].map(item_users_all).fillna(0).astype("int32")
-    table["artist_unique_users_all_time"] = table["artist_id"].map(artist_users_all).fillna(0).astype("int32")
-    table["unique_listened_tracks_before"] = table["uid"].map(user_unique_items).fillna(0).astype("int32")
-    del item_users_30d, item_users_all, artist_users_all, user_unique_items
-
-    table = table.merge(user_artist_likes, on=["uid", "artist_id"], how="left")
-    table["liked_tracks_by_artist_before"] = table["liked_tracks_by_artist_before"].fillna(0).astype("int32")
-    del user_artist_likes
-
-    for col in table.columns:
-        if col.startswith("score_"):
-            table[col] = table[col].fillna(0.0).astype("float32")
-        elif col.startswith("rank_"):
-            table[col] = table[col].fillna(200).astype("int16")
+    table = attach_ranker_features(
+        candidates=candidates,
+        train_stats=train_stats,
+        user_artist_likes=user_artist_likes,
+    )
+    del candidates, train_stats, user_artist_likes
     gc.collect()
 
     logger.info(

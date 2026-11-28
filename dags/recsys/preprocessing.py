@@ -233,7 +233,8 @@ def prepare_interactions_from_file(
     logger.info("Filtering listens days [%d, %d] (max_day=%d, row_groups=%d)", window_start_day, window_end_day, max_day, pf.num_row_groups)
 
     parts = []
-    cols = ["uid", "item_id", "timestamp", "played_ratio_pct"]
+    # Читаем все исходные колонки, чтобы drop_duplicates совпадал со Spark-веткой
+    cols = ["uid", "item_id", "timestamp", "played_ratio_pct", "is_organic"]
     for batch in pf.iter_batches(batch_size=250_000, columns=cols):
         chunk = batch.to_pandas().dropna()
         days = chunk["timestamp"] // SECONDS_IN_DAY
@@ -243,14 +244,19 @@ def prepare_interactions_from_file(
             sub["uid"] = sub["uid"].astype("int32")
             sub["item_id"] = sub["item_id"].astype("int32")
             sub["timestamp"] = sub["timestamp"].astype("int32")
-            sub["target"] = (sub["played_ratio_pct"] >= 50).astype("int8")
-            sub["day"] = days.loc[mask].astype("int16")
-            parts.append(sub[["uid", "item_id", "timestamp", "target", "day"]])
+            sub["played_ratio_pct"] = sub["played_ratio_pct"].astype("int16")
+            sub["is_organic"] = sub["is_organic"].astype("int8")
+            parts.append(sub)
         del chunk, days, mask
 
+    # Удаляем полные дубликаты по исходным полям (включая границы между батчами) ДО расчёта target
     df = pd.concat(parts, ignore_index=True).drop_duplicates()
     del parts
     gc.collect()
+
+    df["target"] = (df["played_ratio_pct"] >= 50).astype("int8")
+    df["day"] = (df["timestamp"] // SECONDS_IN_DAY).astype("int16")
+    df = df[["uid", "item_id", "timestamp", "target", "day"]]
 
     # Фильтруем редкие айтемы ДО join с каталогом, чтобы ещё сильнее снизить пик памяти
     item_counts = df["item_id"].value_counts()
